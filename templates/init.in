@@ -1,0 +1,13 @@
+#!/bin/bash
+#hpgeinit, by D. Leonard
+#copies in some files to start a working directory
+#don't overwrite
+
+source ~/DLG4ModuSim_setup.sh  # probably not even necessary now
+
+cp -i @DLG4_SIMDIR@/job_scripts/run_jobs.sh .
+cp -i @DLG4_SIMDIR@/job_scripts/run_gen_src.sh .
+cp -i @DLG4_SIMDIR@/job_scripts/*.C .
+cp -i @DLG4_SIMDIR@/job_scripts/*.h .
+cp -i @DLG4_SIMDIR@/job_scripts/mac/vis.mac .
+export PATH=@DLG4_SIMDIR@/job_scripts/:$PATH:

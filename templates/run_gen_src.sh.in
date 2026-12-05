@@ -1,0 +1,603 @@
+#!/bin/bash -f
+# Configures, constructs and runs .mac macro files for HpgeSim. 
+# Retains a little remnants of monolithic script by unknown CUP members
+# This version by dleonard, 2018--2022
+
+usage() { #Run with no options to print usage:
+    echo 
+	echo '      Usage:  run_gen_src  <start_run> <nevt> <decay> <dir> [Options]'    
+	echo  
+	echo '            You must edit the script first to define geometry and other details' 
+	echo  
+	echo '      <start_run>              File number of first run. '
+	echo '      <nevt>                   number of events. '
+	echo '      <decay>                  Name of decay, ex: Th232 '
+	echo '      <dir>                    Working directory. For present directory, just a \"dot\": .'  
+    echo 
+    echo 
+	echo '      Options:'
+	echo '       --sample-shielding                Run events in external shell with sample configured below'
+	echo '       --external-bkgd                    Run external shell events without sample.' 
+    echo '                                         Must edit script to specify bkgd_geom.'
+    exit 1
+}
+# See parse_args routine below to modify or expand argument parsing
+
+config() {
+
+
+    tracking=1   # 0 outputs only energy to root tree.
+    #tracking=1   # 1 turns on source vertex output and other tracking.
+
+    #################################################################
+    #### BUILD PHYSICS COMMAND FROM SOURCE AND MOMENTUM #############
+    #################################################################
+
+    #This is usually set in $3 in parse_args()
+    #source="U238"
+    #source= "Th232"
+    #source= "K40"
+
+    #source args. For simple particle sources this is
+    #momentum and energy variables for source: px, py, pz, K  -DL
+    # 0,0,0 X is isotropic
+    #For most decay sources is just 0 0 0 0.
+    #Define the default:
+    src_args="0 0 0 0"
+
+    # for meta stable state sources the args are different, DSL is not expert on this:
+    if [ ${source} == Te121m ]; then
+        src_args="0.2939800 0 0 0 0"
+    elif [ ${source} == Te123m ]; then
+        src_args="0.2476 0 0 0"
+    elif [ ${source} == Te125m ]; then
+        src_args="0.144795 0 0 0 0"
+    elif [ ${source} == Te127m ]; then
+        src_args="0.08826 0 0 0 0"
+    fi
+
+    #Define the whole physics command, not just arguments:
+    physbasecommand="/generator/vtx/set 17"
+    physcommand="${physbasecommand} ${source} ${src_args}"
+
+    #########OR set a completely new physics command:##################
+    #set physcommand=/newgeant4/thing/ "pions, zebras"
+
+    ############################################################
+    ############Decay chain limits #############################
+    #################################################################
+    
+    #Set decay limits, by default, just get one decay:
+    nuclims=`one_decay_limits $source`  
+    #For special chains, don't limit the decay:
+
+    declare -gA chain
+    chain["U238"]="true"
+    chain["Th232"]="true"
+#    chain["U235"]="true"
+    chain["Pa231"]="true"
+    
+    # or set by had amin amax zmin zmax
+
+    if [[ ${source} == Th234 ]]; then
+        #just 234Th and 234mPa
+        nuclims="234 300 90 91"
+    fi
+    
+    if [[ ${source} == Pb214 ]]; then
+        #just 214Pb and 214Bi
+        nuclims="214 300 82 83"
+    fi
+
+    #########################################################
+    #########################Geometry #######################
+    #########################################################
+    
+    #******	TO SEE FULL AND LATEST LIST 
+    #*******RUN >hpgesim geos
+
+    #geometry name option added by -DL
+    #geometry=hpgearray_basegeom
+    #geometry=cc1_basegeom
+    #geometry=cc2_basegeom
+    #geometry=hpgearray_Cu2019
+    #geometry=hpgearray_Mo_1
+    #geometry=hpgearray_Mo_2
+    #geometry=hpgearray_pointsource
+    #hpgearray_pointsource_endcap
+    #geometry=hpgearray_Mo2023  # 2023
+    #geometry=hpgearray_LPLeadMarch072024  # Lemar Pax lead March 7 2023
+
+    #geometry=CC2Tadisc  # Ta disc on CC1 detector
+    #geometry=CC1Tadisc #Ta disc on CC2 detector
+    #geometry=CCTadisc #Ta disc on either detector, set a myopt "which_cc" below
+    geometry=CCOringstack #Stack of configurable o-rings on either detector
+    #geometry=CCGenericSample #an editable sample for either CC1 or CC2
+    geometry=Marinelli #an editable sample for either CC1 or CC2
+
+    #Geometry to use for external bkgd simulation, if used.
+    #usually just the basegeom, or maybe with supporters.
+    #bkgd_geom=cc2_basegeom
+    bkgd_geom=hpgearray_with_surround
+    #bkgd_geom=hpgearray_with_surround_and_AcrylicPlate
+    
+    #bkgd_geom=hpgearray   # 2023
+    
+    #From 0 to 19 custom options (can increase below and in tempmac)
+    #precedence of last definition of same option is NOT gauranteed
+    #DO NOT DEFINE THE SAME OPTION TWICE.
+    i=0
+    myopt[((i++))]="which_CC 2"
+    #myopt[((i++))]="z_gapmm 2.5"  # Array spacing
+    #myopt[((i++))]="Al_dens 2.79948" #cmd89
+    #myopt[((i++))]="source_cell 1"   # for point source
+
+    #options for oringstack
+    #myopt[((i++))]="sample_mat_num 1" # 1 is CH2 2 is CF2
+    #myopt[((i++))]="sample_full_h 9."
+    #myopt[((i++))]="sample_r_min 36."
+    #myopt[((i++))]="sample_r_max 54."
+    #myopt[((i++))]="sample_dens 0.97"
+
+
+    #options for Marinelli
+    myopt[((i++))]="sample_mat Gd2O3"
+#    myopt[((i++))]="sample_dens 1.0"
+#new option: sample mass takes priority over density.  
+#   height and mass determine density
+    myopt[((i++))]="sample_mass_g 1286"
+    myopt[((i++))]="sample_full_h 83"
+
+
+
+    #Or take options from extra command line arguments
+    #This is mostly here as an example, but should work:
+    if [ "$#" -eq  9 ]; then
+        myopt[((i++))]="sample_dens $5"
+        myopt[((i++))]="sample_mat_num $6"
+        myopt[((i++))]="sample_r_min $7"
+        myopt[((i++))]="sample_r_max $8"
+        myopt[((i++))]="sample_full_h $9"
+    fi
+
+    #######################################################
+    ################ Vertices #############################
+    #######################################################
+    
+    ## Define  /generator/pos/9 arguments: -DL         ###############
+    ##                                                 ###############
+    #
+    ##The following are generic material-based vertex selectors
+    ##They do not require knowing the sample position.  The position selected should be in the airshield and NOT in the sample.
+    ## Points will be selected in any object with listed material name
+    ##
+    ##******** DON'T USE THIS FOR SAMPLES EVEN A LITTLE SMALLER THAN 20 cm^3,
+    ##        Based on present airshield sizes in CC1/CC2/and array. *************
+    ## In general sample should be > 2 or 3 *10^{-4} of search volume.
+    ## Small samples result in failed trials, and a bug in CUPSim genertes events in random places! Check the error logs.
+    ## If needed define a smaller containing volume or use the sample-name generators below.
+
+    ##For array: This is a position under the cryostat.  No sample will ever be here.
+    #genpos="0 0 -320 fill context->AirShield_P Air" # For events in the chamber air
+    #genpos="0 0 -320 fill context->AirShield_P cu_sample_mat" # for copper or other things.
+    genpos="0 0 -320 fill context->Airshield_P sample_mat"    # generic use for sample materials
+    #genpos="0 0 -320 fill context->Airshield_P acryl_sup_mat"  # Acrylic rods and/or plate
+    #genpos="0 0 -320 fill context->Airshield_P acryl_base_mat" # Acrylic base
+
+    ##For CC1, -1 is highest z positin (within 1mm) in chamber, -73 is the end-cap surface.
+#    genpos="0 0 -1 fill SampleChamberPV sample_mat"
+    #This  works for CalibSample point source on ADC det 5, 
+    #select hpgearray_pointsource and see hpgesim console output for other coordinates:
+#    genpos="55 -95.2628 -50.89 fill SAMPLE_P"  
+
+    ##For CC2, 173 is highest z position in the chamber, 81 is the endcap surface.
+    #genpos="0 0 173 fill context->SampleChamberPV sample_mat"  # For Ta disc on CC2 or other things
+
+    ## Older position generators that mostly require knowing the sample position
+    ## Many geometries output the sample z position.  Grep code output for "center".
+
+    #genpos="0 0 89.5 fill SAMPLE_P" # cc2, marinelli z=100.
+    #genpos="0 0 -38. fill SAMPLE_P" # cc1, marinelli z=-68.
+    #genpos="0 0 -40 fill SAMPLE_P" # array
+    #genpos="0 4.5 -72.5 fill SAMPLE_P"  # For Ta disc on CC1 or other things
+                                                    # CC2 and array may need a different z
+    #DO NOT PLACE OUTPUT IN THE CODE DIRECTORIES
+    #IT MAKES RESUBMITTING YOUR CODE A PAIN.
+
+    ##################################################################
+    ################ Vertex generator for external bkgd generateion###
+    ##################################################################
+    # Only need to define this if doing external background sims.
+    
+    #CC1 not implemented yet
+    # for  CC2, next line is tested
+    #bkgd_genpos="0 0 250 fill cushield bkgd_shell_mat" # fill points in the background shell
+    # but this should be better, smaller search region:
+    #bkgd_genpos="0 0 250 fill CuBkgdShell bkgd_shell_mat" # fill points in the background shell
+    
+    # For Array, some choices:
+    #bkgd_genpos="0 0 326 fill CuBkgdShell_P cu_bkgd_shell_mat" # full copper background shell
+    bkgd_genpos="0 0 326 fill CuBkgdShell_P air_bkgd_shell_mat" # door air background shell
+    
+    #detector finger_mat, must enable and select
+    #myopt[((i++))]="enable_finger_mat true"
+    #bkgd_genpos="0 0 -320 fill context->Airshield_P finger_mat" # finger for p+ contact
+    
+    #For oring generation.      
+    #genpos="0 0 -320 fill context->Airshield_P Teflon" # for copper or other things.
+    
+
+    #A few useful things you can probably leave alone:
+    outdir="$work_dir/MCout"
+
+    template_mac=@DLG4_SIMDIR@/job_scripts/mac/Hpge_generic_TEMPMAC   #base mac file
+                                                    
+    if [ ${source} == "geantino" ]; then
+        tracking=1   # use geantino for source event plotting.
+    fi
+                                                    
+}
+
+#Built the .mac file and run the code
+build_mac_and_run() {
+    ################################################################################
+    ###### Generally don't need to edit below here, maybe somtimes #################
+    ################################################################################
+
+    if [[ ${chain[${source}]} == "true"  ]]; then
+        nuclims="0 300 0 100"
+    fi
+
+    prefix=""
+    if [[ $sample_shielding == "true" ]]; then
+         prefix="bkgd_shielding_"              #prefix the filenames
+         genpos=${bkgd_genpos} # fill points in the background shell
+         if [[ $ex_bkgd == "true" ]]; then
+             prefix="ext_bkgd_"              #prefix the filenames
+             geometry=$bkgd_geom         #use specified geometry for  
+         fi
+    fi
+    
+    # output file index
+    #DL, don't put eff_emul or such in output filename.
+    #Use directories to name the type of work, file names to name only how the files differ.
+    #Then you don't need to change analysis scripts for every project:
+    #filename=U238_eff_simul
+    
+    filename=${prefix}${source}    
+
+
+    #when parts are not used
+    runno=$nrun
+
+    log=${outdir}/MCout/log/${filename}_${runno}.txt
+
+
+    #DL: Don't put PBSMAC in the source directory:
+    macdir=${outdir}/PBSMAC
+    exe=@DLG4_INSTALL_DIR@/@DLG4_APPNAME@
+
+    logdir=${outdir}/run
+    mac=${macdir}/${filename}_${runno}.mac
+    log=${logdir}/${filename}_${runno}"_log.txt"
+    error=${logdir}/${filename}_${runno}_error.txt
+
+    output="${outdir}/${filename}_${runno}"
+
+    timeseed=`date +%s%N | cut -b10-17`
+    echo $timeseed
+
+    echo logdir: ${logdir}
+    echo outdir: ${outdir}
+    echo macdir: ${macdir}
+
+    mkdir -p ${logdir}
+    mkdir -p ${outdir}
+    mkdir -p ${macdir}
+    if [ -e ${mac} ]; then
+        rm -f ${mac}
+    fi
+
+    echo "Mac file"  ${mac}
+    echo "output" ${output}
+    echo "nevt" ${nevt}
+    echo "genpos" ${genpos}
+    echo "nrun:" $nrun
+    echo "runno" ${runno}
+    echo "source" ${source}
+    echo "physcommand" ${physcommand}
+
+    ######################################
+    ###Replace keywords in .mac template:
+
+    #using pipes | when command contains / :
+    #the - at end of MYOPT allows easy matching even beyond 9
+    /bin/sed  -e "s|OUTPUT|${output}|g" \
+            -e "s/NEVENTS/${nevt}/g" \
+            -e "s/GENPOS/${genpos}/g" \
+            -e "s/SEED/${runno}/g" \
+            -e "s|PHYSCOMMAND|${physcommand}|g" \
+            -e "s/GEOMETRY/${geometry}/g" \
+            -e "s/TRACKING/${tracking}/g" \
+                -e "s/NUCLIMS/${nuclims}/g" \
+            -e "s/MYOPT0-/${myopt[0]:-"null _"}/g" \
+            -e "s/MYOPT1-/${myopt[1]:-"null _"}/g" \
+            -e "s/MYOPT2-/${myopt[2]:-"null _"}/g" \
+            -e "s/MYOPT3-/${myopt[3]:-"null _"}/g" \
+            -e "s/MYOPT4-/${myopt[4]:-"null _"}/g" \
+            -e "s/MYOPT5-/${myopt[5]:-"null _"}/g" \
+            -e "s/MYOPT6-/${myopt[6]:-"null _"}/g" \
+            -e "s/MYOPT7-/${myopt[7]:-"null _"}/g" \
+            -e "s/MYOPT8-/${myopt[8]:-"null _"}/g" \
+            -e "s/MYOPT9-/${myopt[9]:-"null _"}/g" \
+            -e "s/MYOPT10-/${myopt[10]:-"null _"}/g" \
+            -e "s/MYOPT11-/${myopt[11]:-"null _"}/g" \
+            -e "s/MYOPT12-/${myopt[12]:-"null _"}/g" \
+            -e "s/MYOPT13-/${myopt[13]:-"null _"}/g" \
+            -e "s/MYOPT14-/${myopt[14]:-"null _"}/g" \
+            -e "s/MYOPT15-/${myopt[15]:-"null _"}/g" \
+            -e "s/MYOPT16-/${myopt[16]:-"null _"}/g" \
+            -e "s/MYOPT17-/${myopt[17]:-"null _"}/g" \
+            -e "s/MYOPT18-/${myopt[18]:-"null _"}/g" \
+            -e "s/MYOPT19-/${myopt[19]:-"null _"}/g" \
+                ${template_mac} > ${mac}
+
+    #          -e "s/SOURCE/${source}/g" \
+    #          -e "s/MOMEN/${momen}/g" \
+
+
+    cat $mac
+
+    #${exe} ${mac} >&! ${log}
+    #${exe} ${mac}
+
+
+    rm $output.root
+
+    #DL was struggling with verbosity controls
+    #This hack keeps the first 1500 lines of output for logging but drops the rest
+    #of the event data. Only output to screen if ther is one.
+    if [ -t 0 ]; then
+    ${exe} ${mac} 2>$error |sed -n '1,1500p' | tee $log
+    # ${exe} ${mac} 2>$error 1>$/dev/null
+            echo This shell is a terminal
+    else
+    #ulimit to clean up core dumps
+    # we need to fix the end-run crash and remove ulimit line:
+    ulimit -c 0
+    ${exe} ${mac}  2>$error |sed -n '1,1500p' 1>$log
+            echo This is not a terminal
+    fi
+
+    echo
+    echo
+    echo
+    echo data written to $output.root
+    echo output written to $log
+    echo errors written to $error
+
+    echo
+    echo ${exe} ${mac}
+}
+
+#Option parsing
+parse_args() {
+    ##################  Parse commands and config #############################
+
+    TEMP=$(getopt -o 'h' -l 'sample-shielding,external-bkgd' -n "$0" -- "$@")
+
+    if [ $? -ne 0 ]; then
+        echo 'run_gen_src.sh: Invalid syntax' 
+        usage
+    fi
+
+    eval set -- "$TEMP"
+    unset TEMP
+    sample_shielding=''
+    ex_bkgd=''
+    
+    while true; do
+        case "$1" in
+            '--sample-shielding')
+                sample_shielding="true"
+                shift
+                continue
+            ;;
+            '--external-bkgd')
+                sample_shielding="true"
+                ex_bkgd="true"
+                shift 
+                continue
+            ;;
+            '--')
+                shift
+                break
+            ;;
+            *)
+                echo "Command line parsing error on argument: $1" >&2
+                exit 1
+            ;;
+        esac
+    done
+    
+    if [ ! -f ~/DLG4ModuSim_setup.sh ]; then
+        echo "User setup script not found"
+        echo "Copy it from the HPGe source directory to your home directory:"
+        echo     "Ex:   cp ~/MySimDir/DLG4ModuSim_setup.sh ~/"
+        echo "Then edit it appropriately and re-run this script"
+        exit
+    else
+        source ~/DLG4ModuSim_setup.sh
+    fi
+
+#    Parse positional arguments.
+
+    if [[ (( $# -lt 4 )) ]]; then
+      usage
+    fi
+    
+    # start run number = (0 1*ncore 2*ncore 3*ncore ..... 10*ncore 11*ncore  12*ncore)
+    ## same with ncore
+    nrun=$1
+
+    # number of events
+    nevt=$2
+
+    source=$3    # pass it as input to the script.
+    
+    work_dir=$4
+    
+
+}
+
+
+#Helper codes:
+getZ () {
+    Z=`echo $1 |tr -d "[0-9]*"`
+    declare -A elmnt 
+    elmnt[H]=1
+    elmnt[He]=2
+    elmnt[Li]=3
+    elmnt[Be]=4
+    elmnt[B]=5
+    elmnt[C]=6
+    elmnt[N]=7
+    elmnt[O]=8
+    elmnt[F]=9
+    elmnt[Ne]=10
+    elmnt[Na]=11
+    elmnt[Mg]=12
+    elmnt[Al]=13
+    elmnt[Si]=14
+    elmnt[P]=15
+    elmnt[S]=16
+    elmnt[Cl]=17
+    elmnt[Ar]=18
+    elmnt[K]=19
+    elmnt[Ca]=20
+    elmnt[Sc]=21
+    elmnt[Ti]=22
+    elmnt[V]=23
+    elmnt[Cr]=24
+    elmnt[Mn]=25
+    elmnt[Fe]=26
+    elmnt[Co]=27
+    elmnt[Ni]=28
+    elmnt[Cu]=29
+    elmnt[Zn]=30
+    elmnt[Ga]=31
+    elmnt[Ge]=32
+    elmnt[As]=33
+    elmnt[Se]=34
+    elmnt[Br]=35
+    elmnt[Kr]=36
+    elmnt[Rb]=37
+    elmnt[Sr]=38
+    elmnt[Y]=39
+    elmnt[Zr]=40
+    elmnt[Nb]=41
+    elmnt[Mo]=42
+    elmnt[Tc]=43
+    elmnt[Ru]=44
+    elmnt[Rh]=45
+    elmnt[Pd]=46
+    elmnt[Ag]=47
+    elmnt[Cd]=48
+    elmnt[In]=49
+    elmnt[Sn]=50
+    elmnt[Sb]=51
+    elmnt[Te]=52
+    elmnt[I]=53
+    elmnt[Xe]=54
+    elmnt[Cs]=55
+    elmnt[Ba]=56
+    elmnt[La]=57
+    elmnt[Ce]=58
+    elmnt[Pr]=59
+    elmnt[Nd]=60
+    elmnt[Pm]=61
+    elmnt[Sm]=62
+    elmnt[Eu]=63
+    elmnt[Gd]=64
+    elmnt[Tb]=65
+    elmnt[Dy]=66
+    elmnt[Ho]=67
+    elmnt[Er]=68
+    elmnt[Tm]=69
+    elmnt[Yb]=70
+    elmnt[Lu]=71
+    elmnt[Hf]=72
+    elmnt[Ta]=73
+    elmnt[W]=74
+    elmnt[Re]=75
+    elmnt[Os]=76
+    elmnt[Ir]=77
+    elmnt[Pt]=78
+    elmnt[Au]=79
+    elmnt[Hg]=80
+    elmnt[Tl]=81
+    elmnt[Pb]=82
+    elmnt[Bi]=83
+    elmnt[Po]=84
+    elmnt[At]=85
+    elmnt[Rn]=86
+    elmnt[Fr]=87
+    elmnt[Ra]=88
+    elmnt[Ac]=89
+    elmnt[Th]=90
+    elmnt[Pa]=91
+    elmnt[U]=92
+    elmnt[Np]=93
+    elmnt[Pu]=94
+    elmnt[Am]=95
+    elmnt[Cm]=96
+    elmnt[Bk]=97
+    elmnt[Cf]=98
+    elmnt[Es]=99
+    elmnt[Fm]=100
+    elmnt[Md]=101
+    elmnt[No]=102
+    elmnt[Lr]=103
+    elmnt[Rf]=104
+    elmnt[Db]=105
+    elmnt[Sg]=106
+    elmnt[Bh]=107
+    elmnt[Hs]=108
+    elmnt[Mt]=109
+    elmnt[Ds]=110
+    elmnt[Rg]=111
+    elmnt[Cn]=112
+    elmnt[Nh]=113
+    elmnt[Fl]=114
+    elmnt[Mc]=115
+    elmnt[Lv]=116
+    elmnt[Ts]=117
+    elmnt[Og]=118
+    echo ${elmnt[$Z]}
+}
+	
+getA () {
+    A=`echo $1 |tr -d "[a-z,A-Z]*"`
+    echo $A
+}
+
+one_decay_limits () {
+    Aval=`getA $1`
+    Zval=`getZ $1`
+    echo $Aval $Aval $Zval $Zval
+}
+
+
+print_args () {
+  echo $1 $2 $3 $4
+  echo "ex_bkgd: " $ex_bkgd
+  echo "sample_shielding: " $sample_shielding
+  }
+  
+parse_args "$@"
+#print_args $@
+config "$@"
+build_mac_and_run "$@"
+
+
+exit

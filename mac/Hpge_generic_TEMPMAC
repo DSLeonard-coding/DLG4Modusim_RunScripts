@@ -1,0 +1,194 @@
+#D.Leonard's expanded template for HPGE
+
+#######################
+## Hadronic processes
+#######################
+/simulation/cupparam omit_hadronic_processes  1.0
+/simulation/cupparam omit_neutron_hp  1.0
+
+
+#############################
+## Select Detector Geometry
+#############################
+/detGeometry/select GEOMETRY
+/detGeometry/opt MYOPT0-
+/detGeometry/opt MYOPT1-
+/detGeometry/opt MYOPT2-
+/detGeometry/opt MYOPT3-
+/detGeometry/opt MYOPT4-
+/detGeometry/opt MYOPT5-
+/detGeometry/opt MYOPT6-
+/detGeometry/opt MYOPT7-
+/detGeometry/opt MYOPT8-
+/detGeometry/opt MYOPT9-
+/detGeometry/opt MYOPT10-
+/detGeometry/opt MYOPT11-
+/detGeometry/opt MYOPT12-
+/detGeometry/opt MYOPT13-
+/detGeometry/opt MYOPT14-
+/detGeometry/opt MYOPT15-
+/detGeometry/opt MYOPT16-
+/detGeometry/opt MYOPT17-
+/detGeometry/opt MYOPT18-
+/detGeometry/opt MYOPT19-
+
+
+####################
+## Set Ntuple Contents (On/Off) default:0
+####################
+/ntuple/primary TRACKING
+/ntuple/track 0
+/ntuple/step 0
+/ntuple/photon 0
+/ntuple/scint 0
+
+###################
+## Set cut values
+###################
+#/CUP/phys/CutsAll 0.1 mm
+#/Cup/phys/DetectorCuts 0.01 mm
+/Cup/phys/DetectorCuts 0.001 mm
+#/Cup/phys/DetectorCuts 0.000001 mm
+
+######################
+## Select EM process
+######################
+/Cup/phys/Physics livermore
+
+########################
+## verboseLevel option
+########################
+/run/verbose 0
+/event/verbose 0
+/control/verbose 1 # decay info print out
+/tracking/verbose 1 # same same
+/tracking/storeTrajectory 0
+
+###############
+## Initialize
+###############
+/run/initialize
+
+#####################
+## Output Root File
+#####################
+/event/output_file OUTPUT
+
+#####################################
+## Splits events that exceed window
+#####################################
+/process/activate DeferTrackProc # decay mode on
+#/process/inactivate DeferTrackProc # decay mode off
+## ex.: for Am241
+#/process/activate DeferTrackProc
+#/process/inactivate DeferTrackProc alpha
+#/process/inactivate DeferTrackProc e-
+#/process/inactivate DeferTrackProc opticalphoton
+##
+
+############################
+## Scintillation processes
+############################
+#/cupg4scint/on
+/cupscint/off
+#/process/activate Cerenkov
+/process/inactivate Cerenkov
+
+##########################
+## Scintillation Verbose
+##########################
+/cupscint/verbose 1 # verbose : info print out
+
+####################
+## PMTOpticalModel
+####################
+#/PMTOpticalModel/verbose 3
+#/PMTOpticalModel/luxlevel 3
+
+#################
+## Process list
+#################
+/process/list
+
+######################
+## EM process Option
+######################
+/process/em/deexcitation crystals true true true
+/process/em/fluo true
+/process/em/auger true
+/process/em/pixe true
+
+############################
+## RadioactiveDecay Option
+############################
+#/grdm/applyICM false
+#/grdm/applyARM false
+
+####################
+## Debug messenger
+####################
+#/cupg4debug/dumpmat
+#/cupg4debug/dumpgeom
+#/cupg4debug/cupg4param_dump
+
+
+#########################
+## How to set particles
+#########################
+############################################################################################################
+## (1) source test											   #
+#Primary event generator: use user controlled particle gun, number 3, which uses vtx #17, pos #9	   #
+#/generator/event_window 1000 (default: 1000ns)								   #
+#/generator/rates 3 1 (default: 1 Hz)									   #
+#/generator/pos/set index "x y z" (fixed position of the point in mm)					   #
+#/generator/pos/set index "x y z fill [physicalVolumeName]" (positions uniformly filling a physical volume)#
+#/generator/pos/set 9 "400 0 0 fill GammaCatcherInteriorPhys"						   #
+#/generator/vtx/set index "particle_name dirx diry dirz kineticEnergyMeV [polx poly polz]" 		   #
+#/generator/vtx/set 17 "Th232 0 0 0  0" (Thorium 232 nuclei at rest)					   #
+#													   #
+## (2) events from external event generator								   #
+#Use the "spare hepevt" generator, number 38, which uses vtx#18 and pos#10 				   #
+#Tell the generator to merge/split events separated by less/more than 1e7 ns 				   #
+#/generator/event_window 1e7										   #
+#/generator/rates 38 1.0										   #
+#/generator/vtx/set 18 "/users/ejjeon/work/reno/reno_v2.0.4/MockSim/gen/Co60.dat"			   #
+#/generator/vtx/set 18 "/users/ejjeon/work/reno/reno_v2.0.4/MockSim/gen/trivial_co60_gammas |"		   #
+############################################################################################################
+
+###########################################################################################################
+#Window is in ns and presumably relates to timing thresholds for summing an event as one or multiple events
+#Rate can only relate to accidental coincidence, and crazy low value prevents any, as is usually desired.
+#-DL 2020.
+#############################################################################################################
+/generator/event_window 10000
+/generator/rates 3 1E-200
+
+################
+# Source test
+################
+
+### For pos setup
+/generator/pos/set 9 "GENPOS"
+
+### For vtx setup
+PHYSCOMMAND
+/grdm/nucleusLimits NUCLIMS
+
+#OBSOLETE
+#/generator/vtx/set 17 "SOURCE MOMEN"
+
+#########
+## Seed
+#########
+/simulation/setseed SEED
+
+#######
+## Run
+########
+#/run/beamOn 50000
+/run/beamOn NEVENTS
+#/run/beamOn 200000
+#/run/beamOn 5000000
+
+
+EOF

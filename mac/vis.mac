@@ -1,0 +1,46 @@
+#/vis/open OGLSX
+#/vis/open OGLIX
+#/vis/open OGL
+/vis/open OGLSQt
+
+####################
+## Select Detector
+####################
+#############################
+## Select Detector Geometry
+#############################
+/detGeometry/select Marinelli
+#/detGeometry/select hpgearray_Cu2019
+#/detGeometry/select hpgearray_Mo2023
+/detGeometry/opt which_CC 1
+/detGeometry/opt sample_mat Water
+/detGeometry/opt sample_dens 1.0
+/detGeometry/opt sample_full_h 100
+
+#/detGeometry/select hpgecc1
+#/detGeometry/select hpgecc2
+
+/run/initialize
+
+#/vis/viewer/set/upVector 0 0 1
+#/vis/viewer/set/viewpointVector -1 -1 0
+
+#/vis/viewer/set/upVector 0 0 1
+/vis/viewer/set/viewpointThetaPhi 90 90
+/vis/viewer/zoom 2.0
+/vis/scene/add/axes 40 40 10 10 cm
+
+/vis/geometry/set/colour sample_L 0 0.8 0.3 0.1 1
+/vis/geometry/set/colour Case_L 0 1 1 1 0.4
+/vis/geometry/set/forceSolid Case_L 0 1
+/vis/geometry/set/forceSolid sample_L 0 1
+
+/vis/drawVolume
+#Print geometry volume details to file:
+/vis/ASCIITree/set/outFile geotree.txt
+#Note verbose level 17 will actually break the display, maybe the actual geometry.
+#At least if done before the drawVolume, and may even after (untested)
+#Seems to be a bug.   
+#Level 16 gives all translation and rotation detail, 17 adds detail of individual faces, which isn't helpful anyway.
+/vis/ASCIITree/verbose 16
+/vis/drawTree world

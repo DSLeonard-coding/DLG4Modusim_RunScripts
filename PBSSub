@@ -1,0 +1,287 @@
+#!/usr/bin/perl -w
+# DL's highly altered version. Takes redirected input for batch operation, 
+# passes extra arguments to scripts and now abstractified to work on cupcluster, olaf, or elsewhere, 
+# with either PBS or SLURM 
+# Queue selection now by menu # or name, with per-host temp directories defined up-top.  
+# -DSL, original modfications maybe 2019, latest Aug 2021
+
+use Time::Local;
+use Term::Complete;
+use Scalar::Util qw(looks_like_number);
+my $host;
+
+my $logdir = "./joblog";
+
+# ADDED: Define a fixed path for the temporary file to store job IDs
+my $JOB_IDS_TEMP_FILE_PATH = "batchsub_ids.tmp";
+#Setup host specific things:
+if (index(`sh -e /home/dleonard/CUPCLUSTER 2>/dev/null`, "cunpa") != -1){
+  $host='cunpa';
+  $workstation_temp="/scratch/pbs";
+  $node_base="/scratch0";
+} else {# fallback to user space (presently for Olaf)
+  if(-f glob('~dleonard/.this-is-olaf')){
+    $host='olaf';
+  } else {
+    $host=' ';
+  }
+  $workstation_temp=glob("~/PBSscratch/");
+  `mkdir -p $workstation_temp`;
+  $node_base="$workstation_temp/node";
+}
+
+my $qtype= $ENV{'BATCH_TYPE'};
+my $qlist;
+my $qsub;
+my $qstat;
+my $optkey;
+my $qopt;
+my @qname;
+my @qdesc;
+
+#Define known queues
+#If these don't get set, it's ok, user will be able to enter the queue name directly:
+if ( $host eq 'cunpa' ) {
+  if ($qtype eq "PBS") {
+    @qname = ( "short", "medium", "long", "very_short");
+    @qdesc = ("12 hours","48 hours","96 hours","2 hours");
+  } else {
+    @qname = ("debug");
+    @qdesc = (' ',' ');
+  }
+} elsif ( $host eq 'olaf') { 
+  @qname= ("debug","cryoem","cuptest", "jepyc", "jepyc-rtx", "HQ2comp", "cupnodes");
+  @qdesc= (' ',' ',' ',' ',' ',' ',' ',' ',' ',' ',' ');
+# Olaf has some qsub wrappers but they don't support #PBS directives.
+  print "\nForcing SLURM qtype for Olaf, which is what it really is.\n";
+  $qtype="SLURM";
+}
+
+if ( $qtype eq "PBS" ) {
+  $qlist = "qstat -Q";
+  $qsub  = "qsub";
+  $qopt = "-q";
+  $qstat = "qstat";
+  $optkey = "#PBS";
+} elsif ($qtype eq "SLURM") {
+  $qlist = "sinfo";
+  $qsub  = "sbatch";
+  $qopt = "-p";
+  $qstat = "squeue";
+  $optkey = "#SBATCH";
+} else {
+  print "\nPlease set the BATCH_TYPE environment variable to a valid queue type (PBS or SLURM)\n"; 
+}
+
+
+#if( -e "/scratch/utils/.maint" ){
+#
+#open(DATA, "</scratch/utils/simpson.logo") or die "Couldn't open file file.txt, $!";
+#
+#while(<DATA>){
+#   print "$_";
+#}
+
+#print " SORRY!!! Under Fixing Problems ....\n\n\n";
+#
+#	exit;
+#}
+
+print "\n Job name (default PBSSub): "; $jobname=<STDIN>;
+
+if(!$jobname){
+  $jobname = "PBSSub";
+}
+
+chomp($jobname);
+
+#DL fixes this to work from redirected input
+if (-t STDIN) {
+  @terms = `ls`;
+  chomp(@terms);
+  $sscript = Complete("\n Enter shell script name and extra args to pass to it after the section #: \r\n \> ", @terms);
+  # stdin is connected
+} else {
+  print "\n Enter shell Script name and extra args to pass after section #: "; $sscript=<STDIN>;
+}
+
+
+# chomp($sscript);
+@srptArry = split(' ', $sscript);
+if( ! -e $srptArry[0] ){
+  die("\n\t There is no $srptArry[0] in this directory!!! \n\n");
+} elsif( ! -x $srptArry[0]){
+  die("\n\t $srptArry[0] is not executable!!! \n\n");
+}
+@args = @srptArry;
+shift @args;
+
+print "\n First run section number : "; $ifirst=<STDIN>;
+chomp($ifirst);
+if($ifirst < 0){
+  die("\n\t First run section should be greater than 0!!! \n\n");
+}
+
+print "\n Last run section number  : "; $ilast=<STDIN>;
+chomp($ilast);
+if($ilast < $ifirst){
+  die("\n\t Last run section should be greater than first run section!!! \n\n");
+}
+
+#We could just grep these I guess, -DL:
+my $queue;
+my $nqueue;
+
+
+$last=@qname-1;
+if ($host) {
+  print "\n\n     Detected $host cluster system\n";
+}
+print "     Selected batch queue type: ${qtype}\n";
+if (@qname) {
+  print "\n\n Batch Queue Selection.\n";
+  print " Choose a numerical selection or enter a valid queue name.\n";
+  my @a = (0..$last);
+  for my $i (@a) {
+    my $j=$i+1;
+    print "\t $j : $qname[$i]   $qdesc[$i] \n";
+  }
+} else {
+    print "\n $qlist \n";
+    print "\n\n Enter a valid queue name from the list above.\n";
+}
+
+print "\> ";
+$nqueue=<STDIN>;
+chomp($nqueue);
+
+# Validate choice
+if (looks_like_number($nqueue)){
+  if($nqueue > ($last+1) || $nqueue < 1){
+    die("\n\t You selected an invalid queue!!! \n");
+  }
+  $queue = $qname[$nqueue-1];
+#See if it matches a queuename.
+} else {
+  $queue =$nqueue;
+}
+my @queue_parts = split(/\s+/, $queue);
+my $queue_first_word = $queue_parts[0];
+if ( `$qlist | grep -c "^$queue_first_word\[ *\]"` == "0" ) {
+  print "\n\t You selected and invalid queue name: $queue \n";
+  print "\t Maybe the queues have changed. \n";
+  die("\t Use $qlist for a list of names. \n");
+}
+
+print "\n\n\n";
+
+my $dir = $ENV{"PWD"};
+
+my $script = $srptArry[0];
+my $first = $ifirst;
+my $last  = $ilast;
+
+
+my ($sec,$min,$hour,$mday,$mon,$year,$wday,$yday);
+($sec,$min,$hour,$mday,$mon,$year,$wday,$yday) = localtime();
+$year = $year + 1900;
+
+my $user = $ENV{"USER"};
+my $date = $year."-".$mon."-".$mday."-".$hour."-".$min."-".$sec;
+
+my $tarball = "TMP_".$user."_".$date."_".$jobname.".tgz";
+
+system("rm -f ./$tarball");
+0 == system("tar czf $tarball $script") or die("could not create job tarball");
+0 == system("mkdir -p $workstation_temp/$user") or die("could not create temp transfer directory");
+0 == system("mv $dir/$tarball $workstation_temp/$user") or die("tarball mv failure");
+
+
+my $num = 0;
+my $subscript;
+my $outfile;
+my $errfile;
+#  Initialize a variable to store all job IDs for dependency
+my $all_job_ids = "";
+
+# This whole packing thing maybe isn't needed for olaf in the end?
+foreach $section ($first..$last){
+  $subscript = $dir."/".$jobname.$section;
+  $outfile = $logdir."/".$jobname.$section."_out.txt";
+  $errfile = $logdir."/".$jobname.$section."_err.txt";
+  print "SUBSCRIPT: $subscript \n";
+  open(OUTFILE, ">$subscript") or die "Cannot open $subscript: $!"; # MODIFIED: Added error handling
+  print OUTFILE ("#!/bin/csh\n");
+  if ($qtype eq "SLURM") {
+    print OUTFILE ("${optkey} -o ${outfile}  \n");
+    print OUTFILE ("${optkey} -e ${errfile}  \n");
+    print OUTFILE ("${optkey} --job-name=${jobname}${section}\n"); # ADDED: Job name for Slurm
+  } elsif ($qtype eq "PBS") {
+    print OUTFILE ("${optkey} -o ${logdir}  \n");
+    print OUTFILE ("${optkey} -e ${logdir}  \n");
+  }  
+#  print OUTFILE ("${optkey} -N ${jobname}${section}\n");
+  print OUTFILE ("set nodename=`hostname`                                               \n");
+  print OUTFILE ("setenv BASEDIR $node_base                                              \n");
+  print OUTFILE ("set pbsuser=\$USER                                                    \n");
+  print OUTFILE ("set pbsdate=`date +\"%Y-%m-%d\"`                                      \n");
+  print OUTFILE ("set workdir=\${BASEDIR}/TMP_\${pbsuser}_\${pbsdate}_$jobname$section  \n");
+  print OUTFILE ("if( -d \$workdir) then                                                \n");
+  print OUTFILE ("    rm -rf \$workdir                                                  \n");
+  print OUTFILE ("endif                                                                 \n");
+  print OUTFILE ("mkdir -p \$workdir                                                    \n");
+  print OUTFILE ("echo   WORKDIR \$workdir 1>&2                  \n");
+  print OUTFILE ("echo       cp $workstation_temp/\${pbsuser}/$tarball \$workdir 1>&2                  \n");
+  print OUTFILE ("cp $workstation_temp/\${pbsuser}/$tarball \$workdir                    \n");
+  print OUTFILE ("cd \$workdir                                                          \n");
+  print OUTFILE ("tar xzf $tarball                                                      \n");
+  print OUTFILE ("./$script $section @args                                              \n");
+  print OUTFILE ("cd                                                                    \n");
+  print OUTFILE ("rm -rf \$workdir                                                      \n");
+  close(OUTFILE);
+  print `cat "${subscript}"`;
+
+  system("chmod 755 $subscript");
+
+#Dl moves job logging:
+  system("mkdir -p $logdir");
+  # ADDED: Logic to capture job ID from sbatch/qsub output
+  my @queue_args_for_cmd = split(/\s+/, $queue);
+  my $job_submission_command;
+  my $job_id_output;
+  my $current_job_id;
+
+  if ($qtype eq "SLURM") {
+    $job_submission_command = "$qsub $qopt " . "$queue" . " --parsable $subscript";
+    $job_id_output = `$job_submission_command`;
+    chomp($job_id_output);
+    $current_job_id = $job_id_output;
+  } elsif ($qtype eq "PBS") {
+    $job_submission_command = "$qsub $qopt " . "$queue" . " $subscript";
+    $job_id_output = `$job_submission_command`;
+    chomp($job_id_output);
+    $current_job_id = (split /\./, $job_id_output)[0];
+  } else {
+    die("Unsupported BATCH_TYPE: $qtype during job submission");
+  }
+  # ADDED: Append the current job ID to the list of all job IDs
+  if (length $all_job_ids == 0) {
+    $all_job_ids = $current_job_id;
+  } else {
+    $all_job_ids .= ":$current_job_id";
+  }
+  print "CMD:  $job_submission_command\n";
+  print "Submitted job ID: $current_job_id\n"; # This print will be captured by run_jobs.sh
+                                              # as it's the only direct print to STDOUT
+
+  system("rm -f $subscript");
+
+  $num++;
+}
+
+# Write Job IDs to fixed temporary file
+open(my $fh, '>', $JOB_IDS_TEMP_FILE_PATH) or die "Could not open file '$JOB_IDS_TEMP_FILE_PATH' for writing: $!";
+print $fh "$all_job_ids\n";
+close $fh;
+
+print "\n\n\t Submit $num Jobs (section $first to $last). \n\n\n";
